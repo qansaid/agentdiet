@@ -173,6 +173,35 @@ Recognized without configuration:
 dependency or build trees are skipped, so a vendored `AGENTS.md` is never counted
 as your prompt.
 
+### Ignoring generated instruction files
+
+Some repositories generate instruction files as part of their build or release
+process: an `AGENTS.md` assembled from templates, prompts copied into `docs/` by
+a script, or an `AGENTS.md` symlinked from a shared directory. Those files are
+real context by default, but a repository that knows they are generated can opt
+out with a `.agentdietignore` file at the repository root.
+
+```text
+# .agentdietignore
+# Exact path
+docs/generated/AGENTS.md
+# Directory (matches everything under it)
+docs/generated/
+# Single-segment glob via path.Match
+services/*/AGENTS.md
+```
+
+Patterns are relative to the repository root, use forward slashes, and support
+three forms:
+
+1. **Exact path** — `docs/generated/AGENTS.md`
+2. **Directory** — `docs/generated/` (trailing slash matches everything under it)
+3. **Single-segment glob** — `services/*/AGENTS.md` (uses `path.Match`)
+
+Blank lines and lines starting with `#` are ignored. A missing file is not an
+error, and an empty file changes nothing. `.agentdietignore` itself never
+appears in the report.
+
 ### Findings
 
 Beyond the totals, four checks produce the advice:
@@ -289,7 +318,7 @@ every real repository an A and the grade becomes decoration.
 <br>
 
 - [ ] `--since <ref>`: report the always-on delta introduced by a branch
-- [ ] [`.agentdietignore`](https://github.com/qansaid/agentdiet/issues/26) for repos with generated instruction files
+- [x] [`.agentdietignore`](https://github.com/qansaid/agentdiet/issues/26) for repos with generated instruction files
 - [ ] exact tokenizer mode behind a build tag
 - [ ] [`--explain`](https://github.com/qansaid/agentdiet/issues/27) to show which blocks a finding matched
 - [ ] SARIF output so findings land in the code-scanning tab

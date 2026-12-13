@@ -374,3 +374,60 @@ func TestSoulFileNamesWithoutAWorkspaceAreIgnored(t *testing.T) {
 		t.Fatalf("always-on tokens = %d, want 0", rep.AlwaysOnTokens)
 	}
 }
+
+func TestIgnoreMatcherBasic(t *testing.T) {
+	root := t.TempDir()
+
+	// Create an AGENTS.md that would be always-on
+	writeFile(t, root, "AGENTS.md", "# Agents\n\nBe direct. No filler.\n")
+
+	// Add .agentdietignore that ignores it
+	writeFile(t, root, ".agentdietignore", "AGENTS.md\n")
+
+	rep, err := Discover(root, "test", 200000, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The ignored file should not appear in the report
+	if len(rep.Files) != 0 {
+		t.Fatalf("files = %d, want 0 (AGENTS.md should be ignored): %+v", len(rep.Files), rep.Files)
+	}
+	if rep.AlwaysOnTokens != 0 {
+		t.Fatalf("always-on tokens = %d, want 0 (ignored AGENTS.md should not count)", rep.AlwaysOnTokens)
+	}
+}
+
+func TestIgnoreMatcherPatterns(t *testing.T) {
+	root := t.TempDir()
+
+	// Create files to test different patterns
+	writeFile(t, root, "docs/generated/AGENTS.md", "# Generated\n\nContent\n")
+	writeFile(t, root, "docs/generated/CLAUDE.md", "# Other\n\nContent\n")
+	writeFile(t, root, "services/a/AGENTS.md", "# Service A\n\nContent\n")
+	writeFile(t, root, "services/b/AGENTS.md", "# Service B\n\nContent\n")
+	writeFile(t, root, "services/a/CLAUDE.md", "# Other\n\nContent\n")
+	writeFile(t, root, "AGENTS.md", "# Root\n\nContent\n")
+
+	// Ignore: exact path, directory, and glob
+	writeFile(t, root, ".agentdietignore", "docs/generated/AGENTS.md\ndocs/generated/\nservices/*/AGENTS.md\n")
+
+	rep, err := Discover(root, "test", 200000, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Only AGENTS.md at root and services/a/CLAUDE.md should remain
+	// (CLAUDE.md is scoped, not always-on)
+	if len(rep.Files) != 2 {
+		t.Fatalf("files = %d, want 2 (AGENTS.md at root + services/a/CLAUDE.md): %+v", len(rep.Files), rep.Files)
+	}
+
+	paths := map[string]bool{}
+	for _, f := range rep.Files {
+		paths[f.Path] = true
+	}
+	if !paths["AGENTS.md"] || !paths["services/a/CLAUDE.md"] {
+		t.Fatalf("unexpected files: %v", paths)
+	}
+}

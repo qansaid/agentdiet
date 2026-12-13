@@ -193,6 +193,12 @@ func Discover(root, version string, window int, price float64) (*Report, error) 
 	servers := []string{}
 	serverSeen := map[string]bool{}
 
+	// Load .agentdietignore if present
+	ignoreMatcher, err := LoadIgnore(filepath.Join(abs, ".agentdietignore"))
+	if err != nil {
+		return nil, err
+	}
+
 	// The walk collects candidates before classifying any of them, because a
 	// convention can be a directory rather than a filename, and WalkDir yields
 	// siblings in alphabetical order: MEMORY.md arrives before SOUL.md.
@@ -218,6 +224,11 @@ func Discover(root, version string, window int, price float64) (*Report, error) 
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
+
+		// Skip ignored paths
+		if ignoreMatcher.Match(rel) {
+			return nil
+		}
 
 		info, statErr := d.Info()
 		if statErr != nil {

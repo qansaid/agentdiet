@@ -123,14 +123,18 @@ func (r *Report) detectFindings() []Finding {
 			if a.Kind != "instructions" {
 				continue
 			}
-			overlap, smaller := blockOverlap(a.content, b.content)
-			if smaller == 0 || overlap/smaller < 0.6 || smaller < 3 {
+			overlap, lenA, lenB := blockOverlap(a.content, b.content)
+			contained, container, smaller := b, a, lenB
+			if lenA < lenB || (lenA == lenB && a.Tokens < b.Tokens) {
+				contained, container, smaller = a, b, lenA
+			}
+			if smaller < 3 || overlap/smaller < 0.6 {
 				continue
 			}
 			out = append(out, Finding{
 				Kind:   "near-duplicate",
-				Tokens: minInt(a.Tokens, b.Tokens),
-				Detail: fmt.Sprintf("%s is %.0f%% contained in %s", b.Path, overlap/smaller*100, a.Path),
+				Tokens: contained.Tokens,
+				Detail: fmt.Sprintf("%s is %.0f%% contained in %s", contained.Path, overlap/smaller*100, container.Path),
 				Fix:    "keep one canonical file; the other should be a pointer, not a copy",
 			})
 		}
@@ -195,19 +199,27 @@ func normalizeBlock(s string) string {
 	return b.String()
 }
 
-// blockOverlap returns how many of the smaller document's blocks appear in the
-// larger one, and how many blocks the smaller document has.
-func blockOverlap(a, b string) (found, smaller float64) {
+// blockOverlap returns how many of the smaller document's normalized blocks
+// appear in the larger one, along with the normalized block counts of a and b.
+func blockOverlap(a, b string) (found, lenA, lenB float64) {
 	as := map[string]bool{}
 	for _, x := range splitBlocks(a) {
-		as[normalizeBlock(x)] = true
+		norm := normalizeBlock(x)
+		if norm == "" {
+			continue
+		}
+		as[norm] = true
 	}
 	bs := map[string]bool{}
 	for _, x := range splitBlocks(b) {
-		bs[normalizeBlock(x)] = true
+		norm := normalizeBlock(x)
+		if norm == "" {
+			continue
+		}
+		bs[norm] = true
 	}
 	if len(as) == 0 || len(bs) == 0 {
-		return 0, 0
+		return 0, float64(len(as)), float64(len(bs))
 	}
 	small, big := as, bs
 	if len(as) > len(bs) {
@@ -218,7 +230,7 @@ func blockOverlap(a, b string) (found, smaller float64) {
 			found++
 		}
 	}
-	return found, float64(len(small))
+	return found, float64(len(as)), float64(len(bs))
 }
 
 // joinPaths lists at most three paths; a finding is a nudge, not a manifest.
@@ -227,11 +239,4 @@ func joinPaths(paths []string) string {
 		return strings.Join(paths, " ↔ ")
 	}
 	return fmt.Sprintf("%s and %d more", strings.Join(paths[:2], " ↔ "), len(paths)-2)
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }

@@ -38,7 +38,7 @@ func (m *IgnoreMatcher) Match(rel string) bool {
 		if p == rel {
 			return true
 		}
-		if strings.HasSuffix(p, "/") && strings.HasPrefix(rel, strings.TrimSuffix(p, "/")) {
+		if strings.HasSuffix(p, "/") && strings.HasPrefix(rel, p) {
 			return true
 		}
 		matched, _ := path.Match(p, rel)

@@ -214,8 +214,16 @@ func Discover(root, version string, window int, price float64) (*Report, error) 
 			return nil // unreadable subtree: skip, do not abort the audit
 		}
 		if d.IsDir() {
-			if p != abs && skipDirs[d.Name()] {
+			if p == abs {
+				return nil
+			}
+			if skipDirs[d.Name()] {
 				return filepath.SkipDir
+			}
+			if len(ignoreMatcher.patterns) > 0 {
+				if rel, relErr := filepath.Rel(abs, p); relErr == nil && ignoreMatcher.Match(filepath.ToSlash(rel)+"/") {
+					return filepath.SkipDir
+				}
 			}
 			return nil
 		}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -430,4 +431,134 @@ func TestIgnoreMatcherPatterns(t *testing.T) {
 	if !paths["AGENTS.md"] || !paths["services/a/CLAUDE.md"] {
 		t.Fatalf("unexpected files: %v", paths)
 	}
+}
+
+func mustSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink creation requires elevated privileges on Windows: %v", err)
+		}
+		t.Fatal(err)
+	}
+}
+
+func TestDiscoverSymlinkDeduplication(t *testing.T) {
+	const fourParagraphs = `# Project Rules
+
+Run gofmt and go test before pushing any branch so formatting and unit tests stay green across platforms.
+
+Keep all packages dependency-free using only the Go standard library unless an external dependency is explicitly approved.
+
+Report exact command output and line numbers in pull request descriptions instead of summarizing test results from memory.
+
+Never modify generated fixtures or snapshot files without regenerating them through the documented Makefile target first.
+`
+
+	t.Run("same_tier_alias_counted_once_without_duplicate_finding", func(t *testing.T) {
+		root := t.TempDir()
+		writeFile(t, root, "CLAUDE.md", fourParagraphs)
+		mustSymlink(t, "CLAUDE.md", filepath.Join(root, "AGENTS.md"))
+
+		rep, err := Discover(root, "test", 200000, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rep.Files) != 1 {
+			t.Fatalf("files = %d, want 1: %+v", len(rep.Files), rep.Files)
+		}
+		if rep.Files[0].Path != "CLAUDE.md" {
+			t.Fatalf("path = %q, want CLAUDE.md", rep.Files[0].Path)
+		}
+		singleTokens := Estimate(fourParagraphs)
+		if rep.AlwaysOnTokens != singleTokens {
+			t.Fatalf("always-on tokens = %d, want %d", rep.AlwaysOnTokens, singleTokens)
+		}
+		for _, f := range rep.Findings {
+			if strings.Contains(f.Kind, "duplicate") {
+				t.Fatalf("unexpected duplicate finding: %+v", f)
+			}
+		}
+	})
+
+	t.Run("always_on_symlink_beats_scoped_target", func(t *testing.T) {
+		root := t.TempDir()
+		writeFile(t, root, "packages/core/AGENTS.md", fourParagraphs)
+		mustSymlink(t, filepath.FromSlash("packages/core/AGENTS.md"), filepath.Join(root, "AGENTS.md"))
+
+		rep, err := Discover(root, "test", 200000, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rep.Files) != 1 {
+			t.Fatalf("files = %d, want 1: %+v", len(rep.Files), rep.Files)
+		}
+		if rep.Files[0].Path != "AGENTS.md" {
+			t.Fatalf("path = %q, want AGENTS.md", rep.Files[0].Path)
+		}
+		if rep.Files[0].Tier != TierAlwaysOn {
+			t.Fatalf("tier = %q, want %q", rep.Files[0].Tier, TierAlwaysOn)
+		}
+		if rep.ScopedTokens != 0 {
+			t.Fatalf("scoped tokens = %d, want 0", rep.ScopedTokens)
+		}
+	})
+
+	t.Run("symlink_to_target_outside_repo_root", func(t *testing.T) {
+		extDir := t.TempDir()
+		writeFile(t, extDir, "SHARED.md", fourParagraphs)
+
+		root := t.TempDir()
+		mustSymlink(t, filepath.Join(extDir, "SHARED.md"), filepath.Join(root, "AGENTS.md"))
+
+		rep, err := Discover(root, "test", 200000, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rep.Files) != 1 {
+			t.Fatalf("files = %d, want 1: %+v", len(rep.Files), rep.Files)
+		}
+		if rep.Files[0].Path != "AGENTS.md" {
+			t.Fatalf("path = %q, want AGENTS.md", rep.Files[0].Path)
+		}
+		if rep.Files[0].Tier != TierAlwaysOn {
+			t.Fatalf("tier = %q, want %q", rep.Files[0].Tier, TierAlwaysOn)
+		}
+		if rep.Files[0].Tokens <= 0 {
+			t.Fatalf("tokens = %d, want > 0", rep.Files[0].Tokens)
+		}
+	})
+
+	t.Run("broken_and_directory_and_oversized_symlinks_skipped", func(t *testing.T) {
+		extDir := t.TempDir()
+		someDir := filepath.Join(extDir, "someDir")
+		if err := os.MkdirAll(someDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, extDir, "someDir/AGENTS.md", fourParagraphs)
+
+		oversized := filepath.Join(extDir, "HUGE.md")
+		if err := os.WriteFile(oversized, make([]byte, 2*1024*1024+1), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		root := t.TempDir()
+		mustSymlink(t, "missing.md", filepath.Join(root, "GEMINI.md"))
+		mustSymlink(t, someDir, filepath.Join(root, "sub"))
+		mustSymlink(t, oversized, filepath.Join(root, "JULES.md"))
+
+		rep, err := Discover(root, "test", 200000, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rep.Files) != 0 {
+			t.Fatalf("files = %d, want 0: %+v", len(rep.Files), rep.Files)
+		}
+		if rep.AlwaysOnTokens != 0 || rep.ScopedTokens != 0 || rep.OnDemandTokens != 0 {
+			t.Fatalf("tokens = (%d, %d, %d), want all 0", rep.AlwaysOnTokens, rep.ScopedTokens, rep.OnDemandTokens)
+		}
+	})
 }

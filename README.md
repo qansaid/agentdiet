@@ -173,6 +173,8 @@ Recognized without configuration:
 dependency or build trees are skipped, so a vendored `AGENTS.md` is never counted
 as your prompt.
 
+Symlinked instruction files are followed (including targets outside the repository root) and deduplicated by target file so aliases like `AGENTS.md -> CLAUDE.md` are counted once.
+
 ### Ignoring generated instruction files
 
 Some repositories generate instruction files as part of their build or release

@@ -203,8 +203,11 @@ func Discover(root, version string, window int, price float64) (*Report, error) 
 	// convention can be a directory rather than a filename, and WalkDir yields
 	// siblings in alphabetical order: MEMORY.md arrives before SOUL.md.
 	type candidate struct {
-		rel  string
-		size int64
+		rel       string
+		info      fs.FileInfo
+		isSymlink bool
+		kind      string
+		tier      Tier
 	}
 	var candidates []candidate
 	dirNames := map[string]map[string]bool{}
@@ -230,11 +233,23 @@ func Discover(root, version string, window int, price float64) (*Report, error) 
 			return nil
 		}
 
-		info, statErr := d.Info()
-		if statErr != nil {
-			return nil
+		isSymlink := d.Type()&fs.ModeSymlink != 0
+		var (
+			info    fs.FileInfo
+			statErr error
+		)
+		if isSymlink {
+			info, statErr = os.Stat(p)
+			if statErr != nil || info.IsDir() {
+				return nil
+			}
+		} else {
+			info, statErr = d.Info()
+			if statErr != nil {
+				return nil
+			}
 		}
-		candidates = append(candidates, candidate{rel: rel, size: info.Size()})
+		candidates = append(candidates, candidate{rel: rel, info: info, isSymlink: isSymlink})
 
 		dir := path.Dir(rel)
 		if dirNames[dir] == nil {
@@ -247,11 +262,42 @@ func Discover(root, version string, window int, price float64) (*Report, error) 
 		return nil, err
 	}
 
+	classified := make([]candidate, 0, len(candidates))
 	for _, c := range candidates {
 		kind, tier, ok := classify(c.rel, dirNames)
-		if !ok || c.size > maxFileBytes {
+		if !ok || kind == "" || c.info.Size() > maxFileBytes {
 			continue
 		}
+		c.kind = kind
+		c.tier = tier
+		classified = append(classified, c)
+	}
+
+	sort.Slice(classified, func(i, j int) bool {
+		a, b := classified[i], classified[j]
+		if ra, rb := tierRank(a.tier), tierRank(b.tier); ra != rb {
+			return ra < rb
+		}
+		if a.isSymlink != b.isSymlink {
+			return !a.isSymlink
+		}
+		return a.rel < b.rel
+	})
+
+	var seenTargets []fs.FileInfo
+	for _, c := range classified {
+		dup := false
+		for _, prev := range seenTargets {
+			if os.SameFile(prev, c.info) {
+				dup = true
+				break
+			}
+		}
+		if dup {
+			continue
+		}
+		seenTargets = append(seenTargets, c.info)
+
 		p := filepath.Join(abs, filepath.FromSlash(c.rel))
 		data, readErr := os.ReadFile(p)
 		if readErr != nil {
@@ -261,15 +307,15 @@ func Discover(root, version string, window int, price float64) (*Report, error) 
 
 		files = append(files, File{
 			Path:    c.rel,
-			Kind:    kind,
-			Tier:    tier,
+			Kind:    c.kind,
+			Tier:    c.tier,
 			Bytes:   len(data),
 			Lines:   countLines(content),
 			Tokens:  Estimate(content),
 			content: content,
 		})
 
-		if tier == TierConfig && kind == "mcp" {
+		if c.tier == TierConfig && c.kind == "mcp" {
 			for _, name := range mcpServerNames(content) {
 				if !serverSeen[name] {
 					serverSeen[name] = true

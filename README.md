@@ -134,6 +134,7 @@ Prebuilt binaries for Linux, macOS and Windows (amd64/arm64) are on the
 agentdiet                     # audit the current repository
 agentdiet path/to/repo        # audit somewhere else
 agentdiet --json              # machine-readable report
+agentdiet --model gpt-5       # documented context window preset
 agentdiet --badge             # shields.io endpoint document
 agentdiet --max-tokens 4000   # exit 1 when always-on context outgrows 4k
 agentdiet --top 20            # list more files per section
@@ -143,7 +144,8 @@ agentdiet --top 20            # list more files per section
 | --- | --- | --- |
 | `--json` | off | emit the full report as JSON (stable keys, safe for dashboards) |
 | `--badge` | off | emit a shields.io endpoint JSON document instead of the report |
-| `--window` | `200000` | context window used for the share column |
+| `--model` | off | context window preset: `claude-4.5`, `gpt-5`, `gemini-2.5-pro` |
+| `--window` | `200000` | context window used for the share column (use instead of `--model`) |
 | `--price` | `3.00` | USD per 1M input tokens, for the cost line |
 | `--max-tokens` | `0` (off) | CI gate: exit 1 when always-on tokens exceed this |
 | `--top` | `8` | max files listed per section |

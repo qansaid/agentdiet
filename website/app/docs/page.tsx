@@ -378,8 +378,9 @@ jobs:
             <h3>Exit code 2</h3>
             <p>
               The audit could not run: the path does not exist, is not a directory,
-              or <code>--window</code> was not positive. The message on stderr names
-              the problem.
+              <code>--window</code> was not positive, <code>--model</code> named an
+              unknown preset, or both <code>--model</code> and <code>--window</code>
+              were given. The message on stderr names the problem.
             </p>
 
             <div className="mt-10 flex flex-wrap items-center gap-4 rounded-lg border border-line bg-surface/60 p-5">

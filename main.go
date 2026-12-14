@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+	"sort"
 	"strings"
 
 	"github.com/qansaid/agentdiet/internal/audit"
@@ -41,6 +42,30 @@ func resolveVersion(stamped, moduleVersion string) string {
 	return v
 }
 
+// modelWindows maps a documented context-window preset to its token count.
+// Each value comes from the vendor's model reference:
+//   - Claude 4.5: https://docs.anthropic.com/en/docs/about-claude/models
+//   - GPT-5: https://platform.openai.com/docs/models
+//   - Gemini 2.5 Pro: https://ai.google.dev/gemini-api/docs/models
+//
+// The grade never uses these numbers; it is an absolute token budget. A preset
+// only changes the share column and the derived cost line.
+var modelWindows = map[string]int{
+	"claude-4.5":     200_000,
+	"gpt-5":          400_000,
+	"gemini-2.5-pro": 1_048_576,
+}
+
+// modelNames returns the presets in a stable order for help and error output.
+func modelNames() string {
+	names := make([]string, 0, len(modelWindows))
+	for name := range modelWindows {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
+}
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -53,6 +78,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		asJSON    = fs.Bool("json", false, "machine-readable report")
 		asBadge   = fs.Bool("badge", false, "emit a shields.io endpoint JSON document")
 		window    = fs.Int("window", 200000, "context window to report share against")
+		model     = fs.String("model", "", "context window preset ("+modelNames()+") instead of --window")
 		price     = fs.Float64("price", 3.00, "USD per 1M input tokens, for the cost line")
 		maxTokens = fs.Int("max-tokens", 0, "exit 1 when always-on tokens exceed this budget (CI gate)")
 		top       = fs.Int("top", audit.DefaultTop, "max files listed per section")
@@ -76,6 +102,7 @@ exit codes:
 examples:
   agentdiet                         audit the current repository
   agentdiet --json                  pipe the numbers into a dashboard
+  agentdiet --model gpt-5           use a documented context window preset
   agentdiet --max-tokens 4000       fail CI when the always-on tax grows
   agentdiet --badge > badge.json    publish the score as a README badge
 `)
@@ -100,6 +127,24 @@ examples:
 	if len(positional) > 1 {
 		fmt.Fprintf(stderr, "agentdiet: unexpected argument %q (one path at a time)\n", positional[1])
 		return 2
+	}
+	windowSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "window" {
+			windowSet = true
+		}
+	})
+	if *model != "" {
+		w, ok := modelWindows[*model]
+		if !ok {
+			fmt.Fprintf(stderr, "agentdiet: unknown model %q (known: %s)\n", *model, modelNames())
+			return 2
+		}
+		if windowSet {
+			fmt.Fprintln(stderr, "agentdiet: use one of --model or --window, not both")
+			return 2
+		}
+		*window = w
 	}
 	if *window <= 0 {
 		fmt.Fprintln(stderr, "agentdiet: --window must be positive")

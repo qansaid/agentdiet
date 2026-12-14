@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,5 +109,61 @@ func TestSecondPathIsRejected(t *testing.T) {
 	var out, errOut bytes.Buffer
 	if code := run([]string{t.TempDir(), t.TempDir()}, &out, &errOut); code != 2 {
 		t.Fatalf("exit = %d, want 2 for two paths", code)
+	}
+}
+
+func TestModelPresetSetsWindow(t *testing.T) {
+	for model, want := range map[string]int{
+		"claude-4.5":     200000,
+		"gpt-5":          400000,
+		"gemini-2.5-pro": 1048576,
+	} {
+		t.Run(model, func(t *testing.T) {
+			var out, errOut bytes.Buffer
+			if code := run([]string{"--model", model, "--json", t.TempDir()}, &out, &errOut); code != 0 {
+				t.Fatalf("exit = %d; stderr=%s", code, errOut.String())
+			}
+			var rep struct {
+				Window int `json:"window"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+				t.Fatalf("--json output is not JSON: %v", err)
+			}
+			if rep.Window != want {
+				t.Fatalf("window = %d, want %d for %s", rep.Window, want, model)
+			}
+		})
+	}
+}
+
+func TestUnknownModelRejected(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if code := run([]string{"--model", "no-such-model", t.TempDir()}, &out, &errOut); code != 2 {
+		t.Fatalf("exit = %d, want 2 for an unknown model", code)
+	}
+	if !strings.Contains(errOut.String(), "claude-4.5") {
+		t.Fatalf("error does not list the known models: %q", errOut.String())
+	}
+}
+
+func TestModelAndWindowTogetherRejected(t *testing.T) {
+	for _, args := range [][]string{
+		{"--model", "gpt-5", "--window", "1000"},
+		{"--window", "1000", "--model", "gpt-5"},
+	} {
+		var out, errOut bytes.Buffer
+		if code := run(append(args, t.TempDir()), &out, &errOut); code != 2 {
+			t.Fatalf("exit = %d for %v, want 2 when both flags are set", code, args)
+		}
+		if !strings.Contains(errOut.String(), "use one") {
+			t.Fatalf("error does not explain the conflict: %q", errOut.String())
+		}
+	}
+}
+
+func TestModelFlagMayFollowThePath(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if code := run([]string{t.TempDir(), "--model", "claude-4.5"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit = %d; stderr=%s", code, errOut.String())
 	}
 }
